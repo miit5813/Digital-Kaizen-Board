@@ -1,0 +1,109 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String          @id @default(uuid())
+  login         String          @unique
+  passwordHash  String
+  fullName      String
+  email         String?
+  position      String?
+  isActive      Boolean         @default(true)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  roles         UserRole[]
+  suggestions   Suggestion[]
+  statusChanges StatusHistory[]
+}
+
+model Role {
+  id          String     @id @default(uuid())
+  name        String     @unique
+  description String?
+  permissions String[]
+  isSystem    Boolean    @default(false)
+  users       UserRole[]
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+}
+
+model Department {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  suggestions Suggestion[]
+}
+
+model Category {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  color       String       @default("blue")
+  isActive    Boolean      @default(true)
+  suggestions Suggestion[]
+}
+
+enum SuggestionStatus {
+  DRAFT
+  IN_REVIEW
+  REWORK
+  REJECTED
+  APPROVED
+  IN_PROGRESS
+  IMPLEMENTED
+  CLOSED
+}
+
+model Suggestion {
+  id           String           @id @default(uuid())
+  number       Int              @unique @default(autoincrement())
+  title        String
+  problem      String
+  // В базе колонки остаются proposal и expectedEffect, чтобы не терять данные
+  solution     String           @map("proposal")
+  effectValue  String?          @map("expectedEffect")
+  effectNote   String?
+  status       SuggestionStatus @default(DRAFT)
+  customValues Json             @default("{}")
+  authorId     String
+  author       User             @relation(fields: [authorId], references: [id])
+  categoryId   String?
+  category     Category?        @relation(fields: [categoryId], references: [id])
+  departmentId String?
+  department   Department?      @relation(fields: [departmentId], references: [id])
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  history      StatusHistory[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model StatusHistory {
+  id           String            @id @default(uuid())
+  suggestionId String
+  suggestion   Suggestion        @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+  fromStatus   SuggestionStatus?
+  toStatus     SuggestionStatus
+  actorId      String
+  actor        User              @relation(fields: [actorId], references: [id])
+  comment      String?
+  createdAt    DateTime          @default(now())
+}

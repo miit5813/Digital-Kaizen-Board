@@ -9,6 +9,7 @@ const userSchema = {
     login: { type: 'string' },
     fullName: { type: 'string' },
     email: { type: 'string', nullable: true },
+    position: { type: 'string', nullable: true },
     isActive: { type: 'boolean' },
   },
 }
@@ -44,6 +45,7 @@ export default async function usersRoutes(app) {
             password: { type: 'string', minLength: 6 },
             fullName: { type: 'string', minLength: 2 },
             email: { type: 'string' },
+            position: { type: 'string' },
             roleIds: { type: 'array', items: { type: 'string' } },
           },
         },
@@ -51,7 +53,7 @@ export default async function usersRoutes(app) {
       },
     },
     async (request, reply) => {
-      const { login, password, fullName, email, roleIds = [] } = request.body
+      const { login, password, fullName, email, position, roleIds = [] } = request.body
 
       const exists = await prisma.user.findUnique({ where: { login } })
       if (exists) {
@@ -63,6 +65,7 @@ export default async function usersRoutes(app) {
           login,
           fullName,
           email,
+          position,
           passwordHash: await bcrypt.hash(password, 10),
           roles: { create: roleIds.map((roleId) => ({ roleId })) },
         },

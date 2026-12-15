@@ -8,6 +8,8 @@ import meRoutes from "./routes/me.js"
 import rolesRoutes from "./routes/roles.js"
 import usersRoutes from "./routes/users.js"
 import suggestionsRoutes from "./routes/suggestions.js"
+import dictionariesRoutes from "./routes/dictionaries.js"
+import cors from "@fastify/cors"
 
 export async function BuildApp() {
   const app = Fastify({ logger: true })
@@ -24,6 +26,10 @@ export async function BuildApp() {
   })
   await app.register(swaggerUi, { routePrefix: "/docs" })
 
+  await app.register(cors, {
+    origin: true,
+    methods: ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+  })
   await app.register(jwt, { secret: process.env.JWT_SECRET })
   await app.register(authPlugin)
 
@@ -31,6 +37,7 @@ export async function BuildApp() {
   await app.register(meRoutes)
   await app.register(rolesRoutes)
   await app.register(usersRoutes)
+  await app.register(dictionariesRoutes)
   await app.register(suggestionsRoutes)
 
   app.get(
