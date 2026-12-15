@@ -1,7 +1,7 @@
 import 'dotenv/config'
 import {PrismaClient} from '@prisma/client'
 import bcrypt from 'bcryptjs'
-import { ROLE_TEMPLATES } from '../src/permissions'
+import { ROLE_TEMPLATES } from '../src/permissions.js'
 
 const prisma = new PrismaClient()
 
@@ -27,12 +27,12 @@ async function main() {
     })
 
     await prisma.userRole.upsert({
-        where: {userId_roleID: {userId: admin.id, roleID: roles['Администратор'].id},
-    },
-    update: {},
-    create: {userId: admin.id, roleId: roles['Администратор'].id}
+        where: {
+        userId_roleId: { userId: admin.id, roleId: roles['Администратор'].id },
+        },
+        update: {},
+        create: { userId: admin.id, roleId: roles['Администратор'].id },
     })
-    console.log('Админит готов:' + admin.login)
 }
 main()
     .catch((e) => {

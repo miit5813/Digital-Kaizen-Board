@@ -23,6 +23,7 @@ model User {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
   roles        UserRole[]
+  suggestions Suggestion[]
 }
 
 model Role {
@@ -41,4 +42,30 @@ model UserRole {
   role   Role   @relation(fields: [roleId], references: [id])
 
   @@id([userId, roleId])
+}
+
+enum SuggestionStatus {
+  DRAFT
+  IN_REVIEW
+  REWORK
+  REJECTED
+  APPROVED
+  IN_PROGRESS
+  IMPLEMENTED
+  CLOSED
+}
+
+model Suggestion {
+  id             String           @id @default(uuid())
+  number         Int              @unique @default(autoincrement())
+  title          String
+  problem        String
+  proposal       String
+  expectedEffect String?
+  status         SuggestionStatus @default(DRAFT)
+  customValues   Json             @default("{}")
+  authorId       String
+  author         User             @relation(fields: [authorId], references: [id])
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 }

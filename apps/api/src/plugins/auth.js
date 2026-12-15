@@ -6,6 +6,7 @@ export default fp(async function authPlugin(app) {
     try {
       await request.jwtVerify()
     } catch (err) {
+      request.log.warn(err.message)
       return reply.code(401).send({ message: 'Требуется вход в систему' })
     }
   })
@@ -13,7 +14,7 @@ export default fp(async function authPlugin(app) {
   app.decorate('requirePermission', (code) => async (request, reply) => {
     const { permissions } = await getUserAccess(request.user.sub)
     if (!permissions.includes(code)) {
-        return reply.code(403).send({message: 'Недостаточно прав'})
+      return reply.code(403).send({ message: 'Недостаточно прав' })
     }
   })
 })
