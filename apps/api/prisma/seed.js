@@ -50,6 +50,31 @@ async function main() {
     create: { userId: admin.id, roleId: roles['Администратор'].id },
   })
 
+  // 4. Демо-пользователи (только для разработки): SEED_DEMO=true
+  if (process.env.SEED_DEMO === 'true') {
+    const demoUsers = [
+      { login: 'author1', password: 'author123', fullName: 'Иван Автор', position: 'Оператор', role: 'Автор' },
+      { login: 'expert1', password: 'expert123', fullName: 'Мария Эксперт', position: 'Инженер по улучшениям', role: 'Эксперт' },
+    ]
+    for (const u of demoUsers) {
+      const user = await prisma.user.upsert({
+        where: { login: u.login },
+        update: {},
+        create: {
+          login: u.login,
+          passwordHash: await bcrypt.hash(u.password, 10),
+          fullName: u.fullName,
+          position: u.position,
+        },
+      })
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId: user.id, roleId: roles[u.role].id } },
+        update: {},
+        create: { userId: user.id, roleId: roles[u.role].id },
+      })
+    }
+  }
+
   console.log('Готово: роли, справочники и администратор')
 }
 
