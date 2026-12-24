@@ -1,7 +1,9 @@
+import { editCard, escapeHtml, customHtml } from "./forms.js"
+import { mountPanels } from "./panels.js"
 import { createApiSource } from "./api.js"
 import { createDemoSource } from "./demo.js"
 import { clearSession, getSession } from "./session.js"
-import { COLUMNS, COLUMN_TO_STATUS, PERMISSIONS, STATUS_LABELS } from "./dict.js"
+import { COLUMNS, COLUMN_TO_STATUS, PERMISSIONS, STATUS_LABELS, TRANSITIONS } from "./dict.js"
 
 const session = getSession()
 
@@ -18,6 +20,8 @@ const year = new Date().getFullYear()
 const periods = [
   { id: `q4-${year}`, label: `Q4 ${year}`, long: `Q4 ${year} (октябрь-декабрь)`, from: new Date(year, 9, 1), to: new Date(year + 1, 0, 1) },
   { id: `q3-${year}`, label: `Q3 ${year}`, long: `Q3 ${year} (июль-сентябрь)`, from: new Date(year, 6, 1), to: new Date(year, 9, 1) },
+  { id: `q2-${year}`, label: `Q2 ${year}`, long: `Q2 ${year} (апрель–июнь)`, from: new Date(year, 3, 1), to: new Date(year, 6, 1) },
+  { id: `q1-${year}`, label: `Q1 ${year}`, long: `Q1 ${year} (январь–март)`, from: new Date(year, 0, 1), to: new Date(year, 3, 1) },
   { id: `y-${year}`, label: `${year} год`, long: `${year} год`, from: new Date(year, 0, 1), to: new Date(year + 1, 0, 1) },
   { id: "all", label: "Все время", long: "Все время", from: null, to: null }
 ]
@@ -26,20 +30,17 @@ const state = {
   user: null,
   departments: [],
   categories: [],
+  templates: [],
+  dashboard: null,
   items: [],
   loading: true,
   view: "board",
   dragId: null,
   requestId: 0,
-  filters: { department: "all", category: "all", period: periods[0].id, search: "", mine: false }
+  filters: { department: "all", category: "all", period: "all", status: "", search: "", mine: false }
 }
 
 const $ = (selector, root = document) => root.querySelector(selector)
-
-const escapeHtml = value =>
-  String(value ?? "").replace(/[&<>"']/g, char => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-  }[char]))
 
 const icons = {
   document: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
@@ -50,7 +51,7 @@ const icons = {
 }
 
 const has = permission => Boolean(state.user?.permissions.includes(permission))
-const columnOf = id => COLUMNS.find(column => column.id === id)
+const columnOf = id => COLUMNS.find(column => column.id === id) ?? { title: "Отклонено", color: "red" }
 const getInitials = name => name.trim().split(/\s+/).slice(0, 2).map(word => word[0]?.toUpperCase() || "").join("")
 const formatDate = value => {
   let date = new Date(value)
@@ -67,7 +68,11 @@ const toIsoDate = date =>
 const isOwn = item => item.author?.id === state.user?.id
 const canDelete = item =>
   Boolean(source.deletable) && (has(PERMISSIONS.manage) || (isOwn(item) && item.column === "new"))
-const canMove = item => has(PERMISSIONS.manage) || (has(PERMISSIONS.create) && isOwn(item) && item.column === "new")
+const actionsOf = item => item.actions ?? (
+  has(PERMISSIONS.manage) || (has(PERMISSIONS.create) && isOwn(item) && item.column === "new")
+    ? TRANSITIONS[item.status] : []
+)
+const canMove = item => actionsOf(item).some(status => Object.values(COLUMN_TO_STATUS).includes(status))
 
 const localize = message => message.replace(/\b[A-Z]{3,}(?:_[A-Z]+)*\b/g, code => STATUS_LABELS[code] ?? code)
 
@@ -87,6 +92,8 @@ const buildQuery = () => {
     departmentId: department === "all" ? "" : department,
     categoryId: category === "all" ? "" : category,
     q: search.trim(),
+    mine: state.filters.mine,
+    status: state.filters.status,
     from: range.from ? toIsoDate(range.from) : "",
     to: range.to ? toIsoDate(new Date(range.to.getTime() - 864e5)) : ""
   }
@@ -100,6 +107,7 @@ const renderFilters = () => {
       .map(([value, label]) => `<option value="${escapeHtml(value)}"${value === current ? " selected" : ""}>${escapeHtml(label)}</option>`)
       .join("")
 
+  $("#f-status").innerHTML = optionList([["", "Все"], ...Object.entries(STATUS_LABELS)], state.filters.status)
   $("#f-dept").innerHTML = optionList([["all", "Все"], ...state.departments.map(item => [item.id, item.name])], state.filters.department)
   $("#f-cat").innerHTML = optionList([["all", "Все"], ...state.categories.map(item => [item.id, item.name])], state.filters.category)
   $("#f-period").innerHTML = optionList(periods.map(item => [item.id, item.label]), state.filters.period)
@@ -108,10 +116,10 @@ const renderFilters = () => {
 
 const renderKpis = () => {
   let items = visibleItems()
-  let total = items.length
-  let inWork = items.filter(item => item.column === "progress").length
-  let done = items.filter(item => item.column === "done").length
-  let recent = items.filter(item => daysAgo(item.createdAt) <= 30).length
+  let total = state.dashboard?.total ?? items.length
+  let inWork = state.dashboard?.inWork ?? items.filter(item => item.column === "progress").length
+  let done = state.dashboard?.done ?? items.filter(item => item.column === "done").length
+  let recent = state.dashboard?.recent ?? items.filter(item => daysAgo(item.createdAt) <= 30).length
   let share = count => (total ? `${Math.round((count / total) * 100)}% от всех` : "нет данных")
 
   let cards = [
@@ -136,7 +144,7 @@ const renderKpis = () => {
 }
 
 const renderCard = item => {
-  let color = item.category?.color || "blue"
+  let color = escapeHtml(item.category?.color || "blue")
   let tag =
     item.column === "done"
       ? `<span class="tag tag--green">${icons.check} Внедрено</span>`
@@ -155,6 +163,8 @@ const renderCard = item => {
       <div class="card__id">${escapeHtml(item.code)}</div>
       <h3 class="card__title">${escapeHtml(item.title)}</h3>
       ${tag}
+      ${item.status === 'REWORK' || item.status === 'CLOSED' ? `<b class="flag">${STATUS_LABELS[item.status]}</b>` : ''}
+      ${item.review ? `<div class="card__id">Этап ${item.review.index} из ${item.review.total} · ${escapeHtml(item.review.name)}</div>` : ''}
       <div class="effect">
         <div class="effect__head">ОЖИДАЕМЫЙ ЭФФЕКТ</div>
         <div class="effect__val"><b>${escapeHtml(item.effectValue || "—")}</b> <i>${escapeHtml(item.effectNote || "")}</i></div>
@@ -198,7 +208,11 @@ const renderBoard = () => {
             ${footer}
           </section>`
       }).join("")}
-    </div>`
+    </div>
+    ${items.some(s => s.status === 'REJECTED') ? `<details class="archive" ${state.filters.status === 'REJECTED' ? 'open' : ''}>
+      <summary>Отклонённые предложения (${items.filter(s => s.status === 'REJECTED').length})</summary>
+      <div class="archive-list">${items.filter(s => s.status === 'REJECTED').map(renderCard).join('')}</div>
+    </details>` : ''}`
 }
 
 const renderList = () => {
@@ -217,8 +231,8 @@ const renderList = () => {
               <tr data-id="${escapeHtml(item.id)}" tabindex="0">
                 <td class="mono">${escapeHtml(item.code)}</td>
                 <td class="t-title">${escapeHtml(item.title)}</td>
-                <td><span class="tag tag--${item.category?.color || "blue"}">${icons.check} ${escapeHtml(item.category?.name || "—")}</span></td>
-                <td><span class="status status--${columnOf(item.column).color}"><i class="dot"></i>${escapeHtml(columnOf(item.column).title)}</span></td>
+                <td><span class="tag tag--${escapeHtml(item.category?.color || "blue")}">${icons.check} ${escapeHtml(item.category?.name || "—")}</span></td>
+                <td><span class="status status--${columnOf(item.column).color}"><i class="dot"></i>${escapeHtml(STATUS_LABELS[item.status])}</span></td>
                 <td>${escapeHtml(item.effectValue || "—")} <small>${escapeHtml(item.effectNote || "")}</small></td>
                 <td>${escapeHtml(item.author.fullName)}<small class="block">${escapeHtml(item.department?.name || "")}</small></td>
                 <td>${formatDate(item.createdAt)}</td>
@@ -250,16 +264,18 @@ const loadItems = () => {
   state.loading = true
   render()
 
-  return source
-    .list(buildQuery())
-    .then(items => {
+  const query = buildQuery()
+  return Promise.all([source.list(query), has("reports.view") ? source.dashboard(query) : null])
+    .then(([items, dashboard]) => {
       if (requestId !== state.requestId) return
-      state.items = items.filter(item => item.column !== "rejected")
+      state.items = items
+      state.dashboard = dashboard
       state.loading = false
       render()
     })
     .catch(error => {
       if (requestId !== state.requestId) return
+      state.dashboard = null
       state.items = []
       state.loading = false
       render()
@@ -267,37 +283,25 @@ const loadItems = () => {
     })
 }
 
-const moveItem = (id, column) => {
-  let item = state.items.find(entry => entry.id === id)
-  if (!item || item.column === column) return Promise.resolve()
+const changeStatus = async (item, to, comment) => {
+  const updated = await source.move(item.id, to, comment, item.revision)
+  await loadItems()
+  showToast(`${updated.code} · ${STATUS_LABELS[updated.status]}${updated.review ? ' · ' + updated.review.name : ''}`)
+}
 
-  if (column === "new") {
-    showToast("Назад в «Новые идеи» перенос запрещён: идею можно только продвигать дальше")
-    return Promise.resolve()
-  }
-
-  let previous = item.column
-  item.column = column
-  render()
-
-  return source
-    .move(id, COLUMN_TO_STATUS[column])
-    .then(updated => {
-      Object.assign(item, updated)
-      render()
-      showToast(`${item.code} → «${columnOf(item.column).title}»`)
-    })
-    .catch(error => {
-      item.column = previous
-      render()
-      showToast(error.message)
-    })
+const moveItem = async (id, column) => {
+  const item = state.items.find(entry => entry.id === id)
+  if (!item || item.column === column) return
+  const to = COLUMN_TO_STATUS[column]
+  if (!actionsOf(item).includes(to)) return showToast("Этот переход недоступен. Откройте карточку для выбора действия")
+  try { await changeStatus(item, to) }
+  catch (error) { showToast(error.message); await loadItems() }
 }
 
 let lastFocus = null
 
 const openModal = html => {
-  lastFocus = document.activeElement
+  if (!$("#modal-root").firstChild) lastFocus = document.activeElement
   $("#modal-root").innerHTML = `<div class="overlay" data-overlay><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`
   document.body.classList.add("no-scroll")
   return $(".modal", $("#modal-root"))
@@ -310,85 +314,13 @@ const closeModal = () => {
   lastFocus = null
 }
 
-const openCreateModal = () => {
-  let departmentOptions = state.departments.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")
-  let categoryOptions = state.categories.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")
-
-  let modal = openModal(`
-    <form class="create-form" novalidate>
-      <header class="modal__head">
-        <h2>Новое предложение</h2>
-        <button type="button" class="icon-btn" data-close aria-label="Закрыть">✕</button>
-      </header>
-      <div class="modal__body grid2">
-        <label class="span2">Название идеи *<input name="title" minlength="3" maxlength="140" required placeholder="Коротко: что улучшаем"><em class="err" hidden></em></label>
-        <label>Категория *<select name="categoryId" required>${categoryOptions}</select></label>
-        <label>Отдел *<select name="departmentId" required>${departmentOptions}</select></label>
-        <label class="span2">Текущая проблема *<textarea name="problem" minlength="3" rows="3" required placeholder="Что сейчас не так?"></textarea><em class="err" hidden></em></label>
-        <label class="span2">Предлагаемое решение *<textarea name="solution" minlength="3" rows="3" required placeholder="Что предлагаете сделать?"></textarea><em class="err" hidden></em></label>
-        <label>Ожидаемый эффект *<input name="effectValue" required placeholder="−15 мин"><em class="err" hidden></em></label>
-        <label>Пояснение к эффекту<input name="effectNote" placeholder="/смена на поиск"></label>
-      </div>
-      <footer class="modal__foot">
-        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
-        <button class="btn btn--primary" type="submit">Добавить предложение</button>
-      </footer>
-    </form>`)
-
-  let form = $(".create-form", modal)
-  let submit = $("[type=submit]", form)
-
-  form.addEventListener("submit", event => {
-    event.preventDefault()
-
-    let valid = true
-    form.querySelectorAll("input, textarea").forEach(field => {
-      let error = field.parentElement.querySelector(".err")
-      let message = field.validity.valueMissing ? "Заполните поле" : field.validity.tooShort ? "Минимум 3 символа" : ""
-      field.classList.toggle("invalid", Boolean(message))
-      if (error) {
-        error.hidden = !message
-        error.textContent = message
-      }
-      if (message) valid = false
-    })
-
-    if (!valid) {
-      form.querySelector(".invalid")?.focus()
-      return
-    }
-
-    let data = Object.fromEntries(new FormData(form))
-    let payload = {
-      title: data.title.trim(),
-      problem: data.problem.trim(),
-      solution: data.solution.trim(),
-      effectValue: data.effectValue.trim(),
-      categoryId: data.categoryId,
-      departmentId: data.departmentId
-    }
-    if (data.effectNote.trim()) payload.effectNote = data.effectNote.trim()
-
-    submit.disabled = true
-    submit.textContent = "Отправка…"
-
-    source
-      .create(payload)
-      .then(created => {
-        state.items.unshift(created)
-        closeModal()
-        render()
-        showToast(`Предложение ${created.code} добавлено`)
-      })
-      .catch(error => {
-        submit.disabled = false
-        submit.textContent = "Добавить предложение"
-        showToast(error.message)
-      })
-  })
-
-  $("input", form)?.focus()
-}
+const openCreateModal = item => editCard({
+  state, source, openModal, closeModal, showToast,
+  saved: async row => {
+    await loadItems()
+    await openDetailsModal(row.id)
+  },
+}, item)
 
 const historyHtml = history =>
   history
@@ -396,6 +328,7 @@ const historyHtml = history =>
       let step = entry.fromStatus
         ? `${STATUS_LABELS[entry.fromStatus] || entry.fromStatus} → ${STATUS_LABELS[entry.toStatus] || entry.toStatus}`
         : `Создано · ${STATUS_LABELS[entry.toStatus] || entry.toStatus}`
+      if (entry.stepName) step = entry.stepName + " · " + (entry.fromStatus === entry.toStatus ? "Согласовано" : step)
       return `<li><b>${escapeHtml(step)}</b><small>${escapeHtml(entry.actorName)} · ${formatDateTime(entry.createdAt)}</small>${
         entry.comment ? `<p>${escapeHtml(entry.comment)}</p>` : ""
       }</li>`
@@ -408,15 +341,22 @@ const commentHtml = comment => `
     <div><b>${escapeHtml(comment.author)}</b> <small>${formatDateTime(comment.createdAt)}</small><p>${escapeHtml(comment.text)}</p></div>
   </li>`
 
-const openDetailsModal = id => {
-  let item = state.items.find(entry => entry.id === id)
-  if (!item) return
-
-  let color = item.category?.color || "blue"
-  let moveOptions = COLUMNS.filter(column => column.id !== "new" && column.id !== item.column)
-    .map(column => `<option value="${column.id}">${escapeHtml(column.title)}</option>`)
-    .join("")
-  let showMove = canMove(item)
+let detailsRequest = 0
+const openDetailsModal = async id => {
+  const request = ++detailsRequest
+  let item
+  try { item = await source.get(id) }
+  catch (error) { showToast(error.message); return }
+  if (request !== detailsRequest) return
+  const color = escapeHtml(item.category?.color || "blue")
+  const labels = {
+    IN_REVIEW: "Отправить на рассмотрение", IN_PROGRESS: item.review ? "Согласовать этап" : "Взять в работу",
+    REWORK: "Вернуть на доработку", REJECTED: "Отклонить", IMPLEMENTED: "Отметить внедрение", CLOSED: "Закрыть заявку",
+  }
+  const actions = actionsOf(item)
+  const moveOptions = actions.map(to => `<option value="${to}">${labels[to]}</option>`).join("")
+  const showMove = actions.length > 0
+  const canEdit = isOwn(item) && has(PERMISSIONS.create) && item.column === "new"
   let showProgress = source.progress && has(PERMISSIONS.manage) && item.column === "progress"
 
   let modal = openModal(`
@@ -427,9 +367,10 @@ const openDetailsModal = id => {
     <div class="modal__body">
       <div class="chips">
         <span class="tag tag--${color}">${icons.check} ${escapeHtml(item.category?.name || "Без категории")}</span>
-        <span class="status status--${columnOf(item.column).color}"><i class="dot"></i>${escapeHtml(columnOf(item.column).title)}</span>
+        <span class="status status--${columnOf(item.column).color}"><i class="dot"></i>${escapeHtml(STATUS_LABELS[item.status])}</span>
       </div>
       <dl class="dl">
+        ${customHtml(item)}
         <dt>Проблема</dt><dd>${escapeHtml(item.problem)}</dd>
         <dt>Решение</dt><dd>${escapeHtml(item.solution)}</dd>
         <dt>Ожидаемый эффект</dt><dd><b>${escapeHtml(item.effectValue || "—")}</b> ${escapeHtml(item.effectNote || "")}</dd>
@@ -437,19 +378,30 @@ const openDetailsModal = id => {
         <dt>Отдел</dt><dd>${escapeHtml(item.department?.name || "—")}</dd>
         <dt>Подано</dt><dd>${formatDateFull(item.createdAt)}</dd>
       </dl>
+      ${item.review ? `<div class="template-note"><b>Этап ${item.review.index} из ${item.review.total} · ${escapeHtml(item.review.name)}</b>
+        <div>Согласует ${escapeHtml(item.review.reviewer)} · Версия ${item.review.version}</div></div>` : ''}
+      ${canEdit ? '<button type="button" class="btn btn--ghost d-edit">Изменить заявку</button>' : ''}
       ${
         showMove || showProgress
           ? `<div class="ctl">
-        ${showMove ? `<label>Перенести в<select class="d-move"><option value="">Выберите этап…</option>${moveOptions}</select></label>` : ""}
+        ${showMove ? `<form class="d-decision">
+          <label>Действие<select class="d-move">${moveOptions}</select></label>
+          <label>Комментарий к решению<input name="note" maxlength="2000" placeholder="Например, что нужно доработать"></label>
+          <button type="submit" class="btn btn--primary">Применить</button>
+        </form>` : ""}
         ${showProgress ? `<label>Готовность: <b class="d-prog-val">${item.progress}%</b><input class="d-prog" type="range" min="0" max="100" step="1" value="${item.progress}"></label>` : ""}
       </div>`
           : ""
       }
+      ${source.upload ? `<section class="files"><h3>Вложения</h3>
+        ${item.attachments.map((file, i) => `<button type="button" class="file" data-file="${i}">↓ ${escapeHtml(file.filename)} · ${Math.ceil(file.size / 1024)} КБ</button>`).join('') || '<span class="muted">Нет файлов</span>'}
+        ${has(PERMISSIONS.comment) || (isOwn(item) && has(PERMISSIONS.create)) ? '<label>Прикрепить файл до 10 МБ<input class="upload" type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx"></label>' : ''}
+      </section>` : ''}
       <section class="history"><h3>Журнал статусов</h3><ul class="d-history"><li class="muted">Загрузка…</li></ul></section>
       ${
         source.comments
           ? `<section class="comments"><h3>Обсуждение</h3><ul class="d-comments"></ul>
-        <form class="d-cform"><input name="text" placeholder="Написать комментарий…" maxlength="500" aria-label="Комментарий"><button class="btn btn--primary" type="submit">Отправить</button></form></section>`
+        ${has(PERMISSIONS.comment) ? `<form class="d-cform"><input name="text" placeholder="Написать комментарий…" maxlength="2000" aria-label="Комментарий"><button class="btn btn--primary" type="submit">Отправить</button></form>` : ""}</section>`
           : ""
       }
     </div>
@@ -466,25 +418,37 @@ const openDetailsModal = id => {
       <button type="button" class="btn btn--ghost d-close" data-close>Закрыть</button>
     </footer>`)
 
-  source
-    .get(id)
-    .then(full => {
-      if (!modal.isConnected) return
-      $(".d-history", modal).innerHTML = historyHtml(full.history ?? []) || '<li class="muted">Записей нет</li>'
-      if (source.comments) $(".d-comments", modal).innerHTML = (full.comments ?? []).map(commentHtml).join("")
-    })
-    .catch(error => {
-      if (!modal.isConnected) return
-      $(".d-history", modal).innerHTML = `<li class="muted">${escapeHtml(error.message)}</li>`
-    })
-
-  $(".d-move", modal)?.addEventListener("change", event => {
-    let column = event.target.value
-    if (!column) return
-    moveItem(id, column).then(() => {
-      closeModal()
-      openDetailsModal(id)
-    })
+  $(".d-history", modal).innerHTML = historyHtml(item.history ?? []) || '<li class="muted">Записей нет</li>'
+  if (source.comments) $(".d-comments", modal).innerHTML = (item.comments ?? []).map(commentHtml).join("")
+  $(".d-edit", modal)?.addEventListener("click", () => openCreateModal(item))
+  $(".d-decision", modal)?.addEventListener("submit", async event => {
+    event.preventDefault()
+    const submit = $("button", event.target)
+    submit.disabled = true
+    try {
+      await changeStatus(item, $(".d-move", modal).value, event.target.elements.note.value.trim())
+      if (modal.isConnected) await openDetailsModal(id)
+    } catch (error) {
+      showToast(error.message)
+      submit.disabled = false
+      if (error.status === 409 && modal.isConnected) await openDetailsModal(id)
+    }
+  })
+  modal.querySelectorAll("[data-file]").forEach(button => {
+    button.onclick = () => source.download(id, item.attachments[button.dataset.file]).catch(error => showToast(error.message))
+  })
+  $(".upload", modal)?.addEventListener("change", async event => {
+    const file = event.target.files[0]
+    if (!file) return
+    if (file.size > 10485760) return showToast("Максимальный размер файла 10 МБ")
+    event.target.disabled = true
+    try {
+      await source.upload(id, file)
+      if (modal.isConnected) await openDetailsModal(id)
+    } catch (error) {
+      showToast(error.message)
+      event.target.disabled = false
+    }
   })
 
   let deleteButton = $(".d-delete", modal)
@@ -525,6 +489,7 @@ const openDetailsModal = id => {
       .setProgress(id, +range.value)
       .then(updated => {
         Object.assign(item, updated)
+        Object.assign(state.items.find(s => s.id === id) ?? {}, updated)
         render()
       })
       .catch(error => showToast(error.message))
@@ -535,6 +500,9 @@ const openDetailsModal = id => {
     let { text } = Object.fromEntries(new FormData(event.target))
     if (!text.trim()) return
 
+    const button = $("button", event.target)
+    if (button.disabled) return
+    button.disabled = true
     source
       .addComment(id, text.trim())
       .then(comment => {
@@ -542,11 +510,16 @@ const openDetailsModal = id => {
         event.target.reset()
       })
       .catch(error => showToast(error.message))
+      .finally(() => { button.disabled = false })
   })
 
   $(".modal__head .icon-btn", modal).focus()
 }
 
+$("#f-status").addEventListener("change", event => {
+  state.filters.status = event.target.value
+  loadItems()
+})
 $("#f-dept").addEventListener("change", event => {
   state.filters.department = event.target.value
   loadItems()
@@ -561,7 +534,7 @@ $("#f-period").addEventListener("change", event => {
 })
 $("#f-mine").addEventListener("change", event => {
   state.filters.mine = event.target.checked
-  render()
+  loadItems()
 })
 
 let searchTimer = null
@@ -581,7 +554,7 @@ $("#v-list").addEventListener("click", () => {
   state.view = "list"
   render()
 })
-$("#btn-new").addEventListener("click", openCreateModal)
+$("#btn-new").addEventListener("click", () => openCreateModal())
 $("#btn-logout").addEventListener("click", () => {
   clearSession()
   location.replace("login.html")
@@ -671,10 +644,12 @@ document.addEventListener("drop", event => {
 
 source
   .init()
-  .then(({ user, departments, categories }) => {
+  .then(({ user, departments, categories, templates }) => {
     state.user = user
     state.departments = departments
     state.categories = categories
+    state.templates = templates
+    mountPanels({ state, source, has, openModal, closeModal, showToast, openCard: openDetailsModal, buildQuery, loadItems })
 
     $("#user-avatar").textContent = getInitials(user.fullName)
     $("#user-name").textContent = user.fullName

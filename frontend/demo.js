@@ -1,3 +1,4 @@
+import { templates } from '../shared/templates.js'
 import { COLUMN_BY_STATUS, PERMISSIONS, TRANSITIONS } from "./dict.js"
 
 const KEY = "kaizen.demo.v1"
@@ -150,7 +151,8 @@ export const createDemoSource = role => {
       wait({
         user: structuredClone(user),
         departments: structuredClone(DEPARTMENTS),
-        categories: structuredClone(CATEGORIES)
+        categories: structuredClone(CATEGORIES),
+        templates: templates.map(t => ({ ...t, categoryId: CATEGORIES.find(c => c.name === t.category).id }))
       }),
     list: filters => {
       let { categoryId, departmentId, q, from, to } = filters
@@ -161,6 +163,7 @@ export const createDemoSource = role => {
           let day = toDay(item.createdAt)
           return (
             canSee(item) &&
+            (!filters.status || item.status === filters.status) &&
             (!categoryId || item.category.id === categoryId) &&
             (!departmentId || item.department.id === departmentId) &&
             (!from || day >= from) &&
@@ -197,6 +200,8 @@ export const createDemoSource = role => {
       let item = {
         id: `demo-${store.nextNumber}`,
         number: store.nextNumber,
+        template: templates.find(t => t.id === data.templateId) ?? null,
+        customValues: data.customValues ?? {},
         title: data.title,
         problem: data.problem,
         solution: data.solution,
@@ -214,6 +219,19 @@ export const createDemoSource = role => {
 
       store.nextNumber += 1
       store.items.unshift(item)
+      write(store)
+      return wait(present(item))
+    },
+    edit: (id, data) => {
+      const store = read()
+      const item = store.items.find(entry => entry.id === id)
+      if (!item || item.author.id !== user.id || !['DRAFT', 'REWORK'].includes(item.status)) {
+        return fail(403, 'Редактирование недоступно')
+      }
+      Object.assign(item, data, {
+        department: DEPARTMENTS.find(d => d.id === data.departmentId),
+        category: CATEGORIES.find(c => c.id === data.categoryId),
+      })
       write(store)
       return wait(present(item))
     },
