@@ -1,3 +1,4 @@
+import { templates } from '../../../shared/templates.js'
 import 'dotenv/config'
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
@@ -31,6 +32,18 @@ async function main() {
   }
   for (const c of CATEGORIES) {
     await prisma.category.upsert({ where: { name: c.name }, update: {}, create: c })
+  }
+
+  for (const { id, category, fields, ...values } of templates) {
+    // Повторное заполнение базы сохраняет правки администратора.
+    if (await prisma.suggestionTemplate.findFirst({ where: { OR: [{ id }, { name: values.name }] } })) continue
+    await prisma.suggestionTemplate.create({
+      data: {
+        ...values, id,
+        category: { connect: { name: category } },
+        fields: { create: fields.map((field, position) => ({ ...field, position })) },
+      },
+    })
   }
 
   // 3. Администратор
@@ -75,7 +88,7 @@ async function main() {
     }
   }
 
-  console.log('Готово: роли, справочники и администратор')
+  console.log('Готово: роли, справочники, шаблоны и администратор')
 }
 
 main()

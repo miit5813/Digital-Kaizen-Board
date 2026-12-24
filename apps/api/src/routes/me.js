@@ -1,5 +1,4 @@
 import { prisma } from '../db.js'
-import { getUserAccess } from '../services/access.js'
 
 export default async function meRoutes(app) {
   app.get(
@@ -31,7 +30,7 @@ export default async function meRoutes(app) {
       if (!user || !user.isActive) {
         return reply.code(401).send({ message: 'Пользователь не найден или отключён' })
       }
-      const access = await getUserAccess(user.id)
+      const access = request.access
       return {
         id: user.id,
         login: user.login,

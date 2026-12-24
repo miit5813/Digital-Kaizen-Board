@@ -1,13 +1,15 @@
-import {prisma} from '../db.js'
+import { prisma } from '../db.js'
 
 export async function getUserAccess(userId) {
-    const rows = await prisma.userRole.findMany({
-        where: {userId},
-        include: {role: true},
-    })
-    
-    return {
-        roles: rows.map((r) => r.role.name),
-        permissions: [...new Set(rows.flatMap((r) => r.role.permissions))]
-    }
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { isActive: true, roles: { include: { role: true } } },
+  })
+  if (!user?.isActive) return null
+  return {
+    id: userId,
+    roles: user.roles.map(r => r.role.name),
+    roleIds: user.roles.map(r => r.roleId),
+    permissions: [...new Set(user.roles.flatMap(r => r.role.permissions))],
+  }
 }
