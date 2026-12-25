@@ -6,7 +6,9 @@
   "scripts": {
     "test": "node --test",
     "test:db": "node checks/database.js",
-    "setup": "node scripts/configure.js && docker compose up -d --wait && prisma migrate deploy && prisma generate && npm run seed",
+    "db:start": "node scripts/database.js",
+    "db:apply": "prisma migrate deploy && prisma generate && npm run seed",
+    "setup": "node scripts/configure.js && npm run db:start && npm run db:apply",
     "dev": "node --watch src/server.js",
     "seed": "node prisma/seed.js"
   },
