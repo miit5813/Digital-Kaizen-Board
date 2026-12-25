@@ -24,17 +24,23 @@ model User {
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
   roles         UserRole[]
+  comments      Comment[]
+  notifications Notification[]
+  tokens        ApiToken[]
+  steps         WorkflowStep[]
+  uploads       Attachment[]
   suggestions   Suggestion[]
   statusChanges StatusHistory[]
 }
 
 model Role {
-  id          String     @id @default(uuid())
-  name        String     @unique
+  id          String         @id @default(uuid())
+  name        String         @unique
   description String?
   permissions String[]
-  isSystem    Boolean    @default(false)
+  isSystem    Boolean        @default(false)
   users       UserRole[]
+  steps       WorkflowStep[]
 }
 
 model UserRole {
@@ -53,10 +59,11 @@ model Department {
 }
 
 model Category {
-  id          String       @id @default(uuid())
-  name        String       @unique
-  color       String       @default("blue")
-  isActive    Boolean      @default(true)
+  id          String               @id @default(uuid())
+  name        String               @unique
+  templates   SuggestionTemplate[]
+  color       String               @default("blue")
+  isActive    Boolean              @default(true)
   suggestions Suggestion[]
 }
 
@@ -72,26 +79,38 @@ enum SuggestionStatus {
 }
 
 model Suggestion {
-  id           String           @id @default(uuid())
-  number       Int              @unique @default(autoincrement())
-  title        String
-  problem      String
+  id               String              @id @default(uuid())
+  number           Int                 @unique @default(autoincrement())
+  title            String
+  problem          String
   // В базе колонки остаются proposal и expectedEffect, чтобы не терять данные
-  solution     String           @map("proposal")
-  effectValue  String?          @map("expectedEffect")
-  effectNote   String?
-  status       SuggestionStatus @default(DRAFT)
-  customValues Json             @default("{}")
-  authorId     String
-  author       User             @relation(fields: [authorId], references: [id])
-  categoryId   String?
-  category     Category?        @relation(fields: [categoryId], references: [id])
-  departmentId String?
-  department   Department?      @relation(fields: [departmentId], references: [id])
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  history      StatusHistory[]
+  solution         String              @map("proposal")
+  effectValue      String?             @map("expectedEffect")
+  effectNote       String?
+  status           SuggestionStatus    @default(DRAFT)
+  customValues     Json                @default("{}")
+  authorId         String
+  author           User                @relation(fields: [authorId], references: [id])
+  categoryId       String?
+  category         Category?           @relation(fields: [categoryId], references: [id])
+  departmentId     String?
+  department       Department?         @relation(fields: [departmentId], references: [id])
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  history          StatusHistory[]
+  comments         Comment[]
+  attachments      Attachment[]
+  notifications    Notification[]
+  templateId       String?
+  template         SuggestionTemplate? @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  templateSnapshot Json?
+  workflowId       String?
+  workflow         Workflow?           @relation(fields: [workflowId], references: [id], onDelete: Restrict)
+  stepIndex        Int                 @default(0)
+  revision         Int                 @default(0)
 
+  @@index([authorId])
+  @@index([templateId])
   @@index([status])
   @@index([createdAt])
 }
@@ -104,6 +123,115 @@ model StatusHistory {
   toStatus     SuggestionStatus
   actorId      String
   actor        User              @relation(fields: [actorId], references: [id])
+  stepName     String?
   comment      String?
   createdAt    DateTime          @default(now())
+}
+
+model SuggestionTemplate {
+  id          String        @id @default(uuid())
+  name        String        @unique
+  description String        @default("")
+  categoryId  String?
+  category    Category?     @relation(fields: [categoryId], references: [id])
+  fields      CustomField[]
+  suggestions Suggestion[]
+  isActive    Boolean       @default(true)
+  revision    Int           @default(1)
+}
+
+enum FieldType {
+  TEXT
+  NUMBER
+  DATE
+  SELECT
+  BOOLEAN
+}
+
+model CustomField {
+  id         String             @id @default(uuid())
+  templateId String
+  template   SuggestionTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  key        String
+  label      String
+  type       FieldType
+  required   Boolean            @default(false)
+  options    String[]           @default([])
+  position   Int
+
+  @@unique([templateId, key])
+}
+
+// Новая публикация создаёт версию. Пустая цепочка возвращает базовый процесс.
+model Workflow {
+  id          String         @id @default(uuid())
+  version     Int            @unique @default(autoincrement())
+  name        String
+  createdAt   DateTime       @default(now())
+  steps       WorkflowStep[]
+  suggestions Suggestion[]
+}
+
+model WorkflowStep {
+  id         String   @id @default(uuid())
+  workflowId String
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  position   Int
+  name       String
+  roleId     String?
+  role       Role?    @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  users      User[]
+
+  @@unique([workflowId, position])
+}
+
+model Comment {
+  id           String     @id @default(uuid())
+  suggestionId String
+  suggestion   Suggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+  authorId     String
+  author       User       @relation(fields: [authorId], references: [id])
+  text         String
+  createdAt    DateTime   @default(now())
+
+  @@index([suggestionId, createdAt])
+}
+
+model Attachment {
+  id           String     @id @default(uuid())
+  suggestionId String
+  suggestion   Suggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+  authorId     String
+  author       User       @relation(fields: [authorId], references: [id])
+  filename     String
+  mime         String
+  size         Int
+  createdAt    DateTime   @default(now())
+
+  @@index([suggestionId])
+}
+
+model Notification {
+  id           String     @id @default(uuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  suggestionId String
+  suggestion   Suggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+  message      String
+  readAt       DateTime?
+  createdAt    DateTime   @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model ApiToken {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  digest    String   @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
 }
